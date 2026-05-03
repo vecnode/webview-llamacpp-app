@@ -14,7 +14,22 @@ cmake --build build --target chat-app -j --config Debug
 cmake --build build --target chat-app -j --config Release
 .\build\Release\chat-app.exe
 
+# Windows helper script:
+.\build_and_run.bat
+
+# Linux:
+cmake -B build
+
+cmake --build build --target chat-app -j --config Debug
+./build/chat-app
+
+cmake --build build --target chat-app -j --config Release
+./build/chat-app
+
+# Linux helper script (same flow):
+./build_and_run.sh
 ```
+
 
 ## Dependencies
 
@@ -23,10 +38,14 @@ Build/runtime prerequisites:
 - CMake 3.20+
 - C++20 compiler
 	- Windows: Visual Studio 2022 Build Tools (MSVC)
+	- Linux: GCC or Clang with C++20 support
 - Git (required because CMake `FetchContent` downloads several dependencies from Git repositories)
 - Internet access during initial configure/build (to download dependencies and model files)
 - Windows runtime:
 	- Microsoft Edge WebView2 Runtime
+- Linux runtime/build libs (webview GTK backend):
+	- GTK 3 development files
+	- WebKit2GTK development files
 
 Downloaded automatically at configure/build time (`FetchContent`):
 
