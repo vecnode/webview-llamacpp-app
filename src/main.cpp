@@ -17,6 +17,11 @@
 #include <thread>
 #include <vector>
 
+#ifdef __linux__
+#include <limits.h>
+#include <unistd.h>
+#endif
+
 #ifdef _WIN32
 #include <windows.h>
 #include <urlmon.h>
@@ -101,6 +106,19 @@ const std::vector<ModelInfo> MODELS = {
 // -------------------------------------------------------------------------
 
 std::filesystem::path get_models_dir() {
+#ifdef __linux__
+  // Prefer models next to the executable when available (Linux runtime layout).
+  char exe_path[PATH_MAX]{};
+  auto len = readlink("/proc/self/exe", exe_path, sizeof(exe_path) - 1);
+  if (len > 0) {
+    exe_path[len] = '\0';
+    auto models_near_exe = std::filesystem::path(exe_path).parent_path() / "models";
+    if (std::filesystem::exists(models_near_exe)) {
+      return models_near_exe;
+    }
+  }
+#endif
+
   // Store models in a local project/runtime folder so it's easy to inspect,
   // keep under version-control rules, and package with builds when needed.
   return std::filesystem::current_path() / "models";
