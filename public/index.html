@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Chat App</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🤖</text></svg>">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header>
+    <strong>Chat App</strong>
+    <div class="header-controls">
+      <select id="model-select" aria-label="Model"></select>
+      <button type="button" id="model-apply-btn">Select model</button>
+    </div>
+  </header>
+
+  <div id="messages"></div>
+
+  <form id="input-form">
+    <textarea id="input-text" placeholder="Type a message..." rows="1"></textarea>
+    <button type="submit" id="send-btn">Send</button>
+  </form>
+
+  <dialog id="download-dialog">
+    <h3>Downloading model...</h3>
+    <progress id="download-progress" max="100" value="0"></progress>
+    <p id="download-status"></p>
+    <button id="download-cancel">Cancel</button>
+  </dialog>
+
+  <script src="/script.js"></script>
+</body>
+</html>
