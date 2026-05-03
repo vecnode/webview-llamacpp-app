@@ -61,18 +61,57 @@ const std::vector<ModelInfo> MODELS = {
 // -------------------------------------------------------------------------
 
 std::filesystem::path get_models_dir() {
-#ifdef _WIN32
-  // Use AppData on Windows so downloads survive app updates and don't require
-  // write access next to the executable.
-  auto env = std::getenv("APPDATA");
-  auto base = env ? std::filesystem::path(env) : std::filesystem::path(".");
-  return base / "translate-app" / "models";
-#else
-  auto env = std::getenv("HOME");
-  auto base = env ? std::filesystem::path(env) : std::filesystem::path(".");
-  return base / ".translate-app" / "models";
-#endif
+  // Store models in a local project/runtime folder so it's easy to inspect,
+  // keep under version-control rules, and package with builds when needed.
+  return std::filesystem::current_path() / "models";
 }
+
+#ifdef _WIN32
+std::filesystem::path get_executable_dir() {
+  wchar_t path[MAX_PATH]{};
+  auto len = GetModuleFileNameW(nullptr, path, MAX_PATH);
+  if (len == 0 || len >= MAX_PATH) {
+    return std::filesystem::current_path();
+  }
+  return std::filesystem::path(path).parent_path();
+}
+
+void apply_windows_icons(webview::webview &w) {
+  auto window_result = w.window();
+  if (!window_result.ok()) {
+    return;
+  }
+
+  auto hwnd = static_cast<HWND>(window_result.value());
+  if (!hwnd) {
+    return;
+  }
+
+  const auto icon_dir = get_executable_dir() / "icons";
+  const auto small_icon_path = (icon_dir / "app_icon_small.ico").wstring();
+  const auto large_icon_path = (icon_dir / "app_icon.ico").wstring();
+
+  auto small_icon = static_cast<HICON>(LoadImageW(
+      nullptr, small_icon_path.c_str(), IMAGE_ICON,
+      GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON),
+      LR_LOADFROMFILE));
+
+  auto large_icon = static_cast<HICON>(LoadImageW(
+      nullptr, large_icon_path.c_str(), IMAGE_ICON,
+      GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON),
+      LR_LOADFROMFILE));
+
+  if (small_icon) {
+    SendMessageW(hwnd, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(small_icon));
+    SetClassLongPtrW(hwnd, GCLP_HICONSM, reinterpret_cast<LONG_PTR>(small_icon));
+  }
+
+  if (large_icon) {
+    SendMessageW(hwnd, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(large_icon));
+    SetClassLongPtrW(hwnd, GCLP_HICON, reinterpret_cast<LONG_PTR>(large_icon));
+  }
+}
+#endif
 
 // -------------------------------------------------------------------------
 // Model download
@@ -412,6 +451,9 @@ int main() {
   webview::webview w(false, nullptr);
   w.set_title("webview-llamacpp-app");
   w.set_size(1024, 768, WEBVIEW_HINT_NONE);
+#ifdef _WIN32
+  apply_windows_icons(w);
+#endif
   w.navigate("http://127.0.0.1:" + std::to_string(port));
   w.run(); // Blocks until the window is closed
 

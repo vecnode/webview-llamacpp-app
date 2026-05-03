@@ -68,5 +68,15 @@ vcpkg_installed/
 Testing/
 .cache/
 
+# Local model storage (keep folder + docs, ignore heavy binaries)
+models/*.gguf
+models/*.bin
+models/*.tmp
+
+# Model copies shipped next to built executables
+build/**/models/*.gguf
+build/**/models/*.bin
+build/**/models/*.tmp
+
 
 build/

@@ -85,6 +85,19 @@ if(WIN32)
         COMMAND ${CMAKE_COMMAND} -E copy_directory
             $<TARGET_FILE_DIR:chat-app>/../bin/$<CONFIG>
             $<TARGET_FILE_DIR:chat-app>
+        COMMAND ${CMAKE_COMMAND} -E make_directory
+            $<TARGET_FILE_DIR:chat-app>/models
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+            ${CMAKE_CURRENT_SOURCE_DIR}/models
+            $<TARGET_FILE_DIR:chat-app>/models
+        COMMAND ${CMAKE_COMMAND} -E make_directory
+            $<TARGET_FILE_DIR:chat-app>/icons
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            ${CMAKE_CURRENT_SOURCE_DIR}/icons/app_icon_small.ico
+            $<TARGET_FILE_DIR:chat-app>/icons/app_icon_small.ico
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            ${CMAKE_CURRENT_SOURCE_DIR}/icons/app_icon.ico
+            $<TARGET_FILE_DIR:chat-app>/icons/app_icon.ico
         COMMENT "Copying DLLs to exe directory"
     )
 endif()
