@@ -6,11 +6,16 @@
 #include "webview/webview.h"
 
 #include <algorithm>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <mutex>
+#include <string>
+#include <string_view>
 #include <thread>
+#include <vector>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -19,6 +24,41 @@
 #endif
 
 using json = nlohmann::json;
+
+namespace {
+
+constexpr const char *kJsonContentType = "application/json";
+constexpr const char *kSseContentType = "text/event-stream";
+
+bool parse_json_body_or_400(const httplib::Request &req,
+                            httplib::Response &res,
+                            json &out) {
+  out = json::parse(req.body, nullptr, false);
+  if (!out.is_discarded()) {
+    return true;
+  }
+
+  res.status = 400;
+  res.set_content(json{{"error", "Invalid JSON"}}.dump(), kJsonContentType);
+  return false;
+}
+
+void write_sse_token(httplib::DataSink &sink, std::string_view token) {
+  sink.os << "data: "
+          << json(std::string(token)).dump(
+               -1, ' ', false, json::error_handler_t::replace)
+          << "\n\n";
+}
+
+void write_sse_done(httplib::DataSink &sink) {
+  sink.os << "data: [DONE]\n\n";
+}
+
+void write_sse_error(httplib::DataSink &sink, const std::exception &e) {
+  sink.os << "data: " << json({{"error", e.what()}}).dump() << "\n\n";
+}
+
+} // namespace
 
 // -------------------------------------------------------------------------
 // Model definitions
@@ -34,25 +74,25 @@ struct ModelInfo {
 
 const std::vector<ModelInfo> MODELS = {
   {
-    .name     = "gemma-2-2b-it",
-    .params   = "2B",
-    .size     = "1.6 GB",
-    .repo     = "bartowski/gemma-2-2b-it-GGUF",
-    .filename = "gemma-2-2b-it-Q4_K_M.gguf",
+    "gemma-2-2b-it",
+    "2B",
+    "1.6 GB",
+    "bartowski/gemma-2-2b-it-GGUF",
+    "gemma-2-2b-it-Q4_K_M.gguf",
   },
   {
-    .name     = "gemma-2-9b-it",
-    .params   = "9B",
-    .size     = "5.8 GB",
-    .repo     = "bartowski/gemma-2-9b-it-GGUF",
-    .filename = "gemma-2-9b-it-Q4_K_M.gguf",
+    "gemma-2-9b-it",
+    "9B",
+    "5.8 GB",
+    "bartowski/gemma-2-9b-it-GGUF",
+    "gemma-2-9b-it-Q4_K_M.gguf",
   },
   {
-    .name     = "Llama-3.1-8B-Instruct",
-    .params   = "8B",
-    .size     = "4.9 GB",
-    .repo     = "bartowski/Meta-Llama-3.1-8B-Instruct-GGUF",
-    .filename = "Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf",
+    "Llama-3.1-8B-Instruct",
+    "8B",
+    "4.9 GB",
+    "bartowski/Meta-Llama-3.1-8B-Instruct-GGUF",
+    "Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf",
   },
 };
 
@@ -225,102 +265,17 @@ int main() {
   });
 
   svr.Get("/health", [](const httplib::Request &, httplib::Response &res) {
-    res.set_content(json{{"status", "ok"}}.dump(), "application/json");
-  });
-
-  // --- Translation endpoint (Chapter 2) ------------------------------------
-
-  svr.Post("/translate",
-           [&](const httplib::Request &req, httplib::Response &res) {
-    // JSON parsing and validation (see Chapter 2 for details)
-    auto input = json::parse(req.body, nullptr, false);
-    if (input.is_discarded()) {
-      res.status = 400;
-      res.set_content(json{{"error", "Invalid JSON"}}.dump(),
-                      "application/json");
-      return;
-    }
-
-    if (!input.contains("text") || !input["text"].is_string() ||
-        input["text"].get<std::string>().empty()) {
-      res.status = 400;
-      res.set_content(json{{"error", "'text' is required"}}.dump(),
-                      "application/json");
-      return;
-    }
-
-    auto text = input["text"].get<std::string>();
-    auto target_lang = input.value("target_lang", "ja");
-
-    auto prompt = "Translate the following text to " + target_lang +
-                  ". Output only the translation, nothing else.\n\n" + text;
-
-    try {
-      std::lock_guard<std::mutex> lock(llm_mutex);
-      auto translation = llm.chat(prompt);
-      res.set_content(json{{"translation", translation}}.dump(),
-                      "application/json");
-    } catch (const std::exception &e) {
-      res.status = 500;
-      res.set_content(json{{"error", e.what()}}.dump(), "application/json");
-    }
-  });
-
-  // --- SSE streaming translation (Chapter 3) -------------------------------
-
-  svr.Post("/translate/stream",
-           [&](const httplib::Request &req, httplib::Response &res) {
-    auto input = json::parse(req.body, nullptr, false);
-    if (input.is_discarded()) {
-      res.status = 400;
-      res.set_content(json{{"error", "Invalid JSON"}}.dump(),
-                      "application/json");
-      return;
-    }
-
-    if (!input.contains("text") || !input["text"].is_string() ||
-        input["text"].get<std::string>().empty()) {
-      res.status = 400;
-      res.set_content(json{{"error", "'text' is required"}}.dump(),
-                      "application/json");
-      return;
-    }
-
-    auto text = input["text"].get<std::string>();
-    auto target_lang = input.value("target_lang", "ja");
-
-    auto prompt = "Translate the following text to " + target_lang +
-                  ". Output only the translation, nothing else.\n\n" + text;
-
-    res.set_chunked_content_provider(
-        "text/event-stream",
-        [&, prompt](size_t, httplib::DataSink &sink) {
-          std::lock_guard<std::mutex> lock(llm_mutex);
-          try {
-            llm.chat(prompt, [&](std::string_view token) {
-              sink.os << "data: "
-                      << json(std::string(token)).dump(
-                           -1, ' ', false, json::error_handler_t::replace)
-                      << "\n\n";
-              return sink.os.good(); // Abort inference on disconnect
-            });
-            sink.os << "data: [DONE]\n\n";
-          } catch (const std::exception &e) {
-            sink.os << "data: " << json({{"error", e.what()}}).dump() << "\n\n";
-          }
-          sink.done();
-          return true;
-        });
+    res.set_content(json{{"status", "ok"}}.dump(), kJsonContentType);
   });
 
   // --- Chat streaming endpoint ---------------------------------------------
 
   svr.Post("/chat/stream",
            [&](const httplib::Request &req, httplib::Response &res) {
-    auto input = json::parse(req.body, nullptr, false);
-    if (input.is_discarded() || !input.contains("messages")) {
+    json input;
+    if (!parse_json_body_or_400(req, res, input) || !input.contains("messages")) {
       res.status = 400;
-      res.set_content(json{{"error", "Invalid JSON"}}.dump(), "application/json");
+      res.set_content(json{{"error", "Invalid JSON"}}.dump(), kJsonContentType);
       return;
     }
 
@@ -333,22 +288,18 @@ int main() {
     }
 
     res.set_chunked_content_provider(
-        "text/event-stream",
+        kSseContentType,
         [&, messages](size_t, httplib::DataSink &sink) {
           std::lock_guard<std::mutex> lock(llm_mutex);
           try {
-            // Reuse the same SSE wire format as the translation endpoint so the
-            // frontend only needs one streaming parser.
+            // Keep a consistent SSE wire format so frontend parsing stays simple.
             llm.chat(messages, [&](std::string_view token) {
-              sink.os << "data: "
-                      << json(std::string(token)).dump(
-                           -1, ' ', false, json::error_handler_t::replace)
-                      << "\n\n";
+              write_sse_token(sink, token);
               return sink.os.good();
             });
-            sink.os << "data: [DONE]\n\n";
+            write_sse_done(sink);
           } catch (const std::exception &e) {
-            sink.os << "data: " << json({{"error", e.what()}}).dump() << "\n\n";
+            write_sse_error(sink, e);
           }
           sink.done();
           return true;
@@ -371,7 +322,7 @@ int main() {
         {"selected",   m.filename == selected_model},
       });
     }
-    res.set_content(json{{"models", arr}}.dump(), "application/json");
+    res.set_content(json{{"models", arr}}.dump(), kJsonContentType);
   });
 
   // --- Model selection (Chapter 4) -----------------------------------------
@@ -382,7 +333,7 @@ int main() {
     if (input.is_discarded() || !input.contains("model")) {
       res.status = 400;
       res.set_content(json{{"error", "'model' is required"}}.dump(),
-                      "application/json");
+                      kJsonContentType);
       return;
     }
 
@@ -394,7 +345,7 @@ int main() {
     if (it == MODELS.end()) {
       res.status = 404;
       res.set_content(json{{"error", "Unknown model"}}.dump(),
-                      "application/json");
+                      kJsonContentType);
       return;
     }
 
@@ -402,7 +353,7 @@ int main() {
 
     // Always respond with SSE (same format whether already downloaded or not)
     res.set_chunked_content_provider(
-        "text/event-stream",
+      kSseContentType,
         [&, model](size_t, httplib::DataSink &sink) {
           // SSE event sending helper
           auto send = [&](const json &event) {
@@ -461,4 +412,3 @@ int main() {
   svr.stop();
   server_thread.join();
 }
-
